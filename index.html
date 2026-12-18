@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Te amo — corazón 3D</title>
+<meta name="description" content="Un corazón hecho de palabras para ti 💗">
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  canvas { display: block; width: 100vw; height: 100vh; cursor: pointer; }
+  #hint { position: fixed; bottom: 14px; width: 100%; text-align: center;
+          color: #ffffff55; font: 13px system-ui, sans-serif; pointer-events: none;
+          transition: opacity 1s; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hint">Toca para repetir · arrastra para girar</div>
+<script>
+// ---------- Ajustes ----------
+const PHRASES = [
+  "Te amo","Mi amor","Eres mi todo","Mi vida","Te adoro","Mi princesa",
+  "Mi persona favorita","Contigo siempre","Eres hermosa","Mi corazón es tuyo",
+  "Te quiero","Mi cielo","Eres mi paz","Mi felicidad","Para siempre",
+  "Mi niña bonita","Eres única","Te elijo a ti","Mi lugar seguro","Mi sol",
+  "Mi reina","Gracias por existir","Eres mi sueño","Mi alegría","Mi hogar",
+  "Te amo más","Mi preciosa","Mi universo","Eres mi suerte","Mi media naranja",
+  "Mi cariño","Contigo todo","Te pienso","Mi luna","Eres perfecta"
+];
+const WORDS = 900;         // cantidad de palabras en el corazón
+const COLOR = [255, 170, 205]; // rosa
+const INTRO = 2.6;           // segundos que tardan en volar al corazón
+const SPIN = 0.55;           // velocidad de giro (rad/s)
+
+// ---------- Canvas ----------
+const cv = document.getElementById("c"), ctx = cv.getContext("2d");
+let W, H, DPR;
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = innerWidth; H = innerHeight;
+  cv.width = W * DPR; cv.height = H * DPR;
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+}
+addEventListener("resize", resize); resize();
+
+// ---------- Geometría del corazón 3D ----------
+// Contorno clásico x = 16 sin³t, y = 13 cos t − 5 cos 2t − 2 cos 3t − cos 4t,
+// inflado en 3D: grosor = THICK · √(distancia al borde)
+const THICK = 0.42;
+const OUTLINE = Array.from({ length: 240 }, (_, i) => {
+  const t = i / 240 * Math.PI * 2;
+  return [16 * Math.sin(t) ** 3 / 17,
+          (13*Math.cos(t) - 5*Math.cos(2*t) - 2*Math.cos(3*t) - Math.cos(4*t)) / 17 + 0.12];
+});
+function inside(x, y) {
+  let c = false;
+  for (let i = 0, j = OUTLINE.length - 1; i < OUTLINE.length; j = i++) {
+    const [xi, yi] = OUTLINE[i], [xj, yj] = OUTLINE[j];
+    if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c;
+  }
+  return c;
+}
+function edgeDist(x, y) {
+  let m = Infinity;
+  for (let i = 0, j = OUTLINE.length - 1; i < OUTLINE.length; j = i++) {
+    const [ax, ay] = OUTLINE[j], [bx, by] = OUTLINE[i];
+    const dx = bx - ax, dy = by - ay;
+    const k = Math.max(0, Math.min(1, ((x-ax)*dx + (y-ay)*dy) / (dx*dx + dy*dy)));
+    m = Math.min(m, Math.hypot(x - ax - k*dx, y - ay - k*dy));
+  }
+  return m;
+}
+const depth = (x, y) => inside(x, y) ? THICK * Math.sqrt(Math.min(edgeDist(x, y), 0.6) / 0.6) : 0;
+function sampleSurface() {
+  while (true) {
+    const x = Math.random()*2.1 - 1.05, y = Math.random()*2 - 1;
+    if (!inside(x, y)) continue;
+    const h = depth(x, y), e = 0.01;
+    const hx = (depth(x+e, y) - depth(x-e, y)) / (2*e);
+    const hy = (depth(x, y+e) - depth(x, y-e)) / (2*e);
+    const side = Math.random() < 0.5 ? 1 : -1;
+    const l = Math.hypot(hx, hy, 1);
+    return { x, y, z: h * side, nx: -hx*side/l, ny: -hy*side/l, nz: side/l };
+  }
+}
+
+let words = [], sparkles = [], start = 0;
+function build() {
+  words = [];
+  for (let i = 0; i < WORDS; i++) {
+    const p = sampleSurface();
+    words.push({
+      ...p,
+      idx: i % PHRASES.length,
+      p: { w: null, x: 0, y: 0, z: 0, a: 0, sz: 0 },
+      size: 0.7 + Math.random()*0.6,
+      // posición inicial dispersa (plano, como en el video)
+      sx: (Math.random()*1.4 - 0.7), sy: (Math.random()*1.6 - 0.8),
+      delay: Math.random()*0.9,
+      twinkle: Math.random()*Math.PI*2,
+    });
+  }
+  sparkles = Array.from({ length: 70 }, () => ({
+    x: Math.random(), y: Math.random(),
+    r: 3 + Math.random()*9, ph: Math.random()*Math.PI*2, sp: 0.6 + Math.random()*1.8,
+  }));
+  start = performance.now();
+  yawOffset = 0;
+}
+
+// ---------- Interacción ----------
+let yawOffset = 0, dragging = false, lastX = 0, moved = 0;
+cv.addEventListener("pointerdown", e => { dragging = true; lastX = e.clientX; moved = 0; });
+addEventListener("pointermove", e => {
+  if (!dragging) return;
+  const dx = e.clientX - lastX; lastX = e.clientX; moved += Math.abs(dx);
+  yawOffset += dx * 0.01;
+});
+addEventListener("pointerup", () => { if (dragging && moved < 5) build(); dragging = false; });
+setTimeout(() => document.getElementById("hint").style.opacity = 0, 4000);
+
+// ---------- Dibujo ----------
+const easeOut = t => 1 - Math.pow(1 - t, 3);
+
+function frame(now) {
+  const t = (now - start) / 1000;
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = "#000"; ctx.fillRect(0, 0, W, H);
+
+  const S = Math.min(W, H * 0.75) * 0.44;      // escala del corazón
+  const cx = W/2, cy = H/2;
+  const yaw = Math.max(0, t - INTRO) * SPIN + yawOffset;
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  const pulse = 1 + 0.03 * Math.sin(t * 2.2);
+
+  // proyectar
+  const list = LIST; list.length = 0;
+  for (const w of words) {
+    const k = easeOut(Math.min(1, Math.max(0, (t - w.delay) / (INTRO - 0.9))));
+    // rotación en Y
+    const rx = w.x*c + w.z*s, rz = -w.x*s + w.z*c;
+    const ry = w.y;
+    const facing = -(w.nx*s - w.nz*c);          // >0 mirando a la cámara
+    const persp = 3.2 / (3.2 - rz * 0.9);
+    const hx = cx + rx * S * persp * pulse, hy = cy - ry * S * persp * pulse;
+    const fx = cx + w.sx * W, fy = cy + w.sy * H;
+    const x = fx + (hx - fx) * k, y = fy + (hy - fy) * k;
+    const depth = (rz + 1) / 2;                  // 0 atrás, 1 adelante
+    let a = 0.25 + 0.75 * Math.max(0, facing) * (0.5 + 0.5*depth);
+    a = (1 - k) * 0.45 + k * a;
+    a *= 0.75 + 0.25 * Math.sin(t*3 + w.twinkle);
+    const p = w.p; p.w = w; p.x = x; p.y = y; p.z = rz * k; p.a = a;
+    p.sz = w.size * S * 0.065 * (k ? (0.7 + 0.3*persp) : 1);
+    list.push(p);
+  }
+  list.sort((p, q) => p.z - q.z);
+
+  // palabras: imágenes ya dibujadas (mucho más rápido que fillText con sombra)
+  for (const p of list) {
+    const shade = Math.max(0, Math.min(1, (p.z + 1) / 2));
+    const sp = SPRITES[p.w.idx][Math.min(SHADES - 1, shade * SHADES | 0)];
+    const sc = p.sz / BASE;
+    const dw = sp.width / SPR_SCALE * sc, dh = sp.height / SPR_SCALE * sc;
+    ctx.globalAlpha = Math.max(0, Math.min(1, p.a));
+    ctx.drawImage(sp, p.x - dw/2, p.y - dh/2, dw, dh);
+  }
+
+  // destellos
+  const fadeIn = Math.min(1, t / 1.2);
+  for (const sp of sparkles) {
+    const f = Math.pow(0.5 + 0.5 * Math.sin(t * sp.sp * 2 + sp.ph), 6);
+    star(sp.x * W, sp.y * H, sp.r * (0.4 + 0.6*f), f * fadeIn);
+  }
+  // destellos sobre el corazón
+  for (let i = 0; i < words.length; i += 25) {
+    const p = list[i]; if (!p || p.z < 0) continue;
+    const f = Math.pow(0.5 + 0.5 * Math.sin(t * 2.5 + i), 10);
+    star(p.x, p.y, 7 * f + 1, f * Math.min(1, t / INTRO));
+  }
+  ctx.globalAlpha = 1;
+  requestAnimationFrame(frame);
+}
+
+// ---------- Sprites pre-renderizados ----------
+const BASE = 32, SPR_SCALE = 2, SHADES = 4, LIST = [];
+const SPRITES = PHRASES.map(txt => Array.from({ length: SHADES }, (_, s) => {
+  const shade = 0.55 + 0.45 * (s / (SHADES - 1));
+  const font = `${BASE * SPR_SCALE}px "Segoe UI", system-ui, sans-serif`;
+  const m = document.createElement("canvas").getContext("2d");
+  m.font = font;
+  const pad = 10 * SPR_SCALE, tw = Math.ceil(m.measureText(txt).width);
+  const cv2 = document.createElement("canvas");
+  cv2.width = tw + pad*2; cv2.height = BASE * SPR_SCALE * 1.4 + pad*2;
+  const g = cv2.getContext("2d");
+  g.font = font; g.textAlign = "center"; g.textBaseline = "middle";
+  g.shadowColor = `rgba(${COLOR},0.9)`; g.shadowBlur = 6 * SPR_SCALE * 1.6;
+  g.fillStyle = `rgb(${COLOR[0]*shade|0},${COLOR[1]*shade|0},${COLOR[2]*shade|0})`;
+  g.fillText(txt, cv2.width/2, cv2.height/2);
+  return cv2;
+}));
+const STAR = (() => {
+  const R = 64, c2 = document.createElement("canvas"); c2.width = c2.height = R * 2;
+  const g = c2.getContext("2d");
+  const grd = g.createRadialGradient(R, R, 0, R, R, R * 0.5);
+  grd.addColorStop(0, "rgba(255,255,255,0.8)"); grd.addColorStop(1, "rgba(255,255,255,0)");
+  g.fillStyle = grd; g.fillRect(0, 0, R*2, R*2);
+  g.fillStyle = "#fff"; g.beginPath();
+  g.moveTo(R, 0); g.quadraticCurveTo(R, R, R*2, R); g.quadraticCurveTo(R, R, R, R*2);
+  g.quadraticCurveTo(R, R, 0, R); g.quadraticCurveTo(R, R, R, 0); g.fill();
+  return c2;
+})();
+function star(x, y, r, a) {
+  if (a < 0.01) return;
+  ctx.globalAlpha = a;
+  ctx.drawImage(STAR, x - r, y - r, r * 2, r * 2);
+}
+build();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
